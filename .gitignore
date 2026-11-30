@@ -30,6 +30,9 @@ apps/mobile/ios/
 # prisma
 apps/api/prisma/*.db
 
+# stockage média local
+apps/api/storage/
+
 # logs / os
 *.log
 npm-debug.log*

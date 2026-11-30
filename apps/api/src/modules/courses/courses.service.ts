@@ -8,6 +8,7 @@ import { CourseStatus, Prisma, type Role } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { slugify } from '../../common/utils/slug';
 import type { TenantContext } from '../../common/types/request';
+import { MediaService } from '../media/media.service';
 import {
   CreateCourseDto,
   CreateLessonDto,
@@ -37,7 +38,10 @@ const COURSE_CARD = {
 
 @Injectable()
 export class CoursesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly media: MediaService,
+  ) {}
 
   // ───────────────────────────── Cours ─────────────────────────────
 
@@ -83,7 +87,24 @@ export class CoursesService {
       include: {
         modules: {
           orderBy: { position: 'asc' },
-          include: { lessons: { orderBy: { position: 'asc' } } },
+          include: {
+            lessons: {
+              orderBy: { position: 'asc' },
+              include: {
+                media: {
+                  orderBy: { createdAt: 'desc' },
+                  select: {
+                    id: true,
+                    filename: true,
+                    contentType: true,
+                    sizeBytes: true,
+                    status: true,
+                    createdAt: true,
+                  },
+                },
+              },
+            },
+          },
         },
         _count: { select: { enrollments: true } },
       },
@@ -96,7 +117,17 @@ export class CoursesService {
       throw new NotFoundException('Cours introuvable');
     }
 
-    return course;
+    // Un seul média visible par leçon : le dernier dépôt confirmé.
+    return {
+      ...course,
+      modules: course.modules.map((module) => ({
+        ...module,
+        lessons: module.lessons.map(({ media, ...lesson }) => ({
+          ...lesson,
+          media: media.find((item) => item.status === 'READY') ?? null,
+        })),
+      })),
+    };
   }
 
   async create(tenant: TenantContext, userId: string, dto: CreateCourseDto) {
@@ -168,6 +199,7 @@ export class CoursesService {
       );
     }
 
+    await this.media.purgeAssets({ courseId });
     await this.prisma.course.delete({ where: { id: courseId } });
     return { success: true };
   }
@@ -205,6 +237,7 @@ export class CoursesService {
     });
     if (!module) throw new NotFoundException('Module introuvable');
 
+    await this.media.purgeAssets({ moduleId });
     await this.prisma.module.delete({ where: { id: moduleId } });
     return { success: true };
   }
@@ -247,6 +280,7 @@ export class CoursesService {
 
   async removeLesson(tenant: TenantContext, lessonId: string) {
     await this.assertLesson(tenant.organizationId, lessonId);
+    await this.media.purgeAssets({ lessonId });
     await this.prisma.lesson.delete({ where: { id: lessonId } });
     return { success: true };
   }

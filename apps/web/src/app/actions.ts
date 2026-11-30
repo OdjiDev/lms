@@ -4,7 +4,12 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { ApiError, api } from '@/lib/api';
-import type { CreatedInvitation, ImportInvitationsResult, QuizSubmissionResult } from '@/lib/types';
+import type {
+  CreatedInvitation,
+  ImportInvitationsResult,
+  MediaUploadTicket,
+  QuizSubmissionResult,
+} from '@/lib/types';
 
 export interface FormState {
   error?: string;
@@ -494,6 +499,60 @@ export async function importInvitationsAction(
 
     revalidatePath('/team');
     return { ok: true, result };
+  } catch (error) {
+    if (error instanceof ApiError) return { error: error.message };
+    throw error;
+  }
+}
+
+// ── Médias (staff) ────────────────────────────────────────────────────
+
+export async function requestMediaUploadAction(input: {
+  lessonId: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+}): Promise<{ error?: string; ticket?: MediaUploadTicket }> {
+  try {
+    const ticket = await api<MediaUploadTicket>('/media/uploads', {
+      method: 'POST',
+      body: input,
+    });
+    return { ticket };
+  } catch (error) {
+    if (error instanceof ApiError) return { error: error.message };
+    throw error;
+  }
+}
+
+export async function completeMediaUploadAction(input: {
+  assetId: string;
+  courseId: string;
+  durationSec?: number;
+}): Promise<{ error?: string; ok?: boolean }> {
+  try {
+    await api(`/media/${input.assetId}/complete`, {
+      method: 'POST',
+      body: { durationSec: input.durationSec },
+    });
+    revalidatePath(`/courses/${input.courseId}`);
+    revalidatePath(`/learn/${input.courseId}`);
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { error: error.message };
+    throw error;
+  }
+}
+
+export async function deleteMediaAction(input: {
+  assetId: string;
+  courseId: string;
+}): Promise<{ error?: string; ok?: boolean }> {
+  try {
+    await api(`/media/${input.assetId}`, { method: 'DELETE' });
+    revalidatePath(`/courses/${input.courseId}`);
+    revalidatePath(`/learn/${input.courseId}`);
+    return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return { error: error.message };
     throw error;

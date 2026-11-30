@@ -44,10 +44,30 @@ services:
       - "${SMTP_PORT:-1025}:1025"
       - "${MAILPIT_UI_PORT:-8025}:8025"
 
-  # Stockage des médias (vidéos, PDF) : MVP = URLs externes.
-  # Étape suivante : service S3-compatible (Scaleway, R2, Garage…).
-  # Les images Docker MinIO communautaires ne sont plus publiées.
+  # Stockage objet S3-compatible pour les médias (vidéos, PDF).
+  # Développement : SeaweedFS (léger, sans console). Production : Scaleway, R2, AWS…
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    container_name: lms-seaweedfs
+    restart: unless-stopped
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/etc/seaweedfs/s3.json
+    ports:
+      - "${S3_PORT:-8333}:8333"
+    volumes:
+      - seaweeddata:/data
+      - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8333/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
 
 volumes:
   pgdata:
   redisdata:
+  seaweeddata:

@@ -17,7 +17,7 @@ Web et mobile partagent une seule API métier — donc une seule vérité.
        │ Prisma                                 │ (reco, scoring)
        ▼                                        ▼
 ┌──────────────────────────────────────────────────────────┐
-│  PostgreSQL 18 · Redis · MinIO (médias) · Mailpit (dev)  │
+│  PostgreSQL 18 · Redis · SeaweedFS S3 · Mailpit (dev)     │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -39,7 +39,7 @@ Monorepo **pnpm + Turborepo**. Types partagés dans `packages/types`.
 cp .env.example .env
 pnpm install
 
-pnpm infra:up          # Postgres :5433, Redis :6380, Mailpit :8025
+pnpm infra:up          # Postgres :5433, Redis :6380, SeaweedFS :8333, Mailpit :8025
 
 cp apps/api/.env.example apps/api/.env   # puis changer JWT_ACCESS_SECRET
 cp apps/web/.env.example apps/web/.env
@@ -55,6 +55,7 @@ pnpm dev               # web :3000 · api :4000 · mobile :8081
 - API : http://localhost:4000/api/v1 · Swagger : http://localhost:4000/api/docs
 - ML : http://localhost:8000/docs
 - Mailpit : http://localhost:8025
+- Stockage S3 (SeaweedFS) : http://localhost:8333
 
 ### Comptes de démonstration
 
@@ -72,7 +73,7 @@ Organisation : `yellow-academy` (« Yellow Academy »).
 
 ```
 apps/
-  api/        NestJS — modules auth, courses, enrollments, users, organizations
+  api/        NestJS — modules auth, courses, enrollments, users, organizations, media
   web/        Next.js — landing, login/register, dashboard, catalogue, player
   mobile/     Expo — login, catalogue, détail cours, profil
 services/
@@ -81,6 +82,7 @@ packages/
   types/      Contrats JSON partagés web ↔ mobile
 infra/
   postgres/   Init SQL (extensions)
+  seaweedfs/  Identités S3 du stockage local (docker compose)
   rls.sql     Durcissement multi-tenant (étape 2, non appliqué par défaut)
 ```
 
@@ -129,6 +131,11 @@ quand on passera à un accès DB par transaction avec `SET LOCAL app.org_id`.
 | POST | `/invitations/:id/resend`, `DELETE /invitations/:id` | OWNER/ADMIN — renvoi / annulation |
 | GET | `/invitations/:token` | **public** — aperçu avant acceptation |
 | POST | `/invitations/:token/accept` | **public** — création du compte + rattachement + session |
+| POST | `/media/uploads` | staff — emplacement + URL de dépôt présignée |
+| POST | `/media/:id/complete` | staff — vérifie l'objet et rattache le média |
+| GET | `/media/:id/url` | staff ou apprenant inscrit — URL de lecture temporaire |
+| DELETE | `/media/:id` | staff |
+| PUT/GET | `/media/blobs/:key` | **signé** — stockage local uniquement |
 | GET | `/stats` | staff |
 
 ## Quiz
@@ -165,6 +172,19 @@ quand on passera à un accès DB par transaction avec `SET LOCAL app.org_id`.
 - Limite : **200 lignes par fichier**. Les lignes invalides (email mal formé, doublon, membre déjà présent, invitation déjà en attente) sont listées dans le compte rendu sans bloquer les autres.
 - Modèle téléchargeable : `/modele-invitations.csv` (bouton sur la page Équipe).
 
+## Médias
+
+- Le staff dépose directement depuis l'éditeur de cours (bouton **Ajouter / Remplacer / Retirer**), sans passer par l'API : le navigateur reçoit une **URL présignée** et envoie le fichier en `PUT` avec une barre de progression.
+- Deux drivers (`MEDIA_DRIVER`) :
+  - `s3` (défaut) — tout stockage compatible S3 : SeaweedFS en dev (docker compose), Scaleway, Cloudflare R2, AWS en production.
+  - `local` — disque + URLs signées HMAC servies par l'API, pour travailler **sans Docker** (`MEDIA_ROOT`, `MEDIA_SIGNING_SECRET`).
+- Formats et limites : vidéo **MP4 / WebM (500 Mo)** sur les leçons `VIDEO` ; **PDF (25 Mo)**, **JPEG / PNG / WebP (10 Mo)** sur les leçons `FILE`.
+- Un seul média visible par leçon : un nouveau dépôt confirmé remplace l'ancien (l'ancien objet est supprimé), et la durée de la vidéo est mise à jour.
+- `POST /media/:id/complete` contrôle la présence et la taille réelles de l'objet avant de le marquer `READY`.
+- Lecture : URL présignée valable **1 h**, réservée au staff ou à un apprenant **inscrit** au cours. Les PDF sont servis en pièce jointe, les vidéos en flux direct.
+- Le stockage local (SeaweedFS) est initialisé au démarrage : création du bucket `lms-media` et configuration CORS (`S3_AUTO_SETUP=true`).
+- Variables : `MEDIA_*` et `S3_*` documentées dans `apps/api/.env.example`.
+
 ## Sécurité
 
 - Mots de passe : Argon2id (`@node-rs/argon2`, 19 MiB / 2 passes).
@@ -179,7 +199,7 @@ quand on passera à un accès DB par transaction avec `SET LOCAL app.org_id`.
 1. ~~**Quiz & évaluations**~~ ✅ (auto-correction côté NestJS ; scoring avancé FastAPI à venir).
 2. ~~**Certificats**~~ ✅ (émission automatique, rendu imprimable A4, vérification publique).
 3. ~~**Invitations**~~ ✅ (email Mailpit en dev, jeton à usage unique, rattachement + inscription, **import CSV**).
-4. **Médias** : stockage S3-compatible (Scaleway, R2, Garage) + URLs présignées, transcodage vidéo.
+4. ~~**Médias**~~ ✅ (S3-compatible + URLs présignées, SeaweedFS en dev, driver local sans Docker). Transcodage vidéo à venir.
 5. **Analytics** : temps de visionnage, taux d'abandon par leçon, cohortes.
 6. **RLS Postgres** activé + tests d'isolation inter-tenant.
 7. **Notifications** (Redis/BullMQ) : relances, échéances.

@@ -56,6 +56,35 @@ export interface Lesson {
   durationSec: number;
   position: number;
   isPreview: boolean;
+  media?: LessonMedia | null;
+}
+
+export type MediaStatus = 'PENDING' | 'READY';
+
+export interface LessonMedia {
+  id: string;
+  lessonId?: string | null;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  status: MediaStatus;
+  createdAt?: string;
+}
+
+export interface MediaUploadTicket {
+  asset: LessonMedia;
+  uploadUrl: string;
+  method: 'PUT';
+  headers: Record<string, string>;
+  expiresAt: string;
+}
+
+export interface MediaUrl {
+  url: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  expiresAt: string;
 }
 
 export interface Module {

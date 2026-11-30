@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { apiSafe } from '@/lib/api';
 import { requireSession } from '@/lib/session';
-import type { CourseDetail, LearnerQuiz, Lesson, MyProgress } from '@/lib/types';
+import type { CourseDetail, LearnerQuiz, Lesson, MediaUrl, MyProgress } from '@/lib/types';
 import { toggleLessonAction } from '@/app/actions';
 import { AwardIcon, CheckIcon, ChevronRightIcon, DownloadIcon } from '@/components/icons';
 import { ProgressBar } from '@/components/ui';
@@ -48,6 +48,12 @@ export default async function LearnPage({
     activeLesson?.type === 'QUIZ'
       ? await apiSafe<LearnerQuiz>(`/lessons/${activeLesson.id}/quiz`)
       : null;
+
+  const activeMedia =
+    activeLesson?.media?.status === 'READY'
+      ? await apiSafe<MediaUrl>(`/media/${activeLesson.media.id}/url`)
+      : null;
+  const activeVideoUrl = activeMedia?.url ?? activeLesson?.videoUrl ?? null;
 
   return (
     <div className="space-y-6">
@@ -130,12 +136,12 @@ export default async function LearnPage({
             <div className="space-y-4">
               <div className="card overflow-hidden">
                 <div className="flex aspect-video items-center justify-center bg-ink-950 text-white">
-                  {activeLesson.type === 'VIDEO' && activeLesson.videoUrl ? (
+                  {activeLesson.type === 'VIDEO' && activeVideoUrl ? (
                     <video
                       key={activeLesson.id}
                       controls
                       className="size-full"
-                      src={activeLesson.videoUrl}
+                      src={activeVideoUrl}
                       poster={course.coverUrl ?? undefined}
                     />
                   ) : (
@@ -168,7 +174,7 @@ export default async function LearnPage({
                       data={activeQuiz}
                     />
                   ) : (
-                    <LessonBody lesson={activeLesson} />
+                    <LessonBody lesson={activeLesson} media={activeMedia} />
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/5 pt-4">
@@ -226,7 +232,7 @@ export default async function LearnPage({
   );
 }
 
-function LessonBody({ lesson }: { lesson: Lesson }) {
+function LessonBody({ lesson, media }: { lesson: Lesson; media: MediaUrl | null }) {
   const content = lesson.content as { blocks?: ContentBlock[]; fileUrl?: string } | null;
 
   return (
@@ -245,6 +251,13 @@ function LessonBody({ lesson }: { lesson: Lesson }) {
         return <p key={index}>{block.text}</p>;
       })}
 
+      {media ? (
+        <a href={media.url} download={media.filename} className="btn btn-ghost" rel="noreferrer">
+          <DownloadIcon className="size-4" />
+          Télécharger {media.filename}
+        </a>
+      ) : null}
+
       {content?.fileUrl ? (
         <a href={content.fileUrl} className="btn btn-ghost" target="_blank" rel="noreferrer">
           <DownloadIcon className="size-4" />
@@ -252,7 +265,7 @@ function LessonBody({ lesson }: { lesson: Lesson }) {
         </a>
       ) : null}
 
-      {!content?.blocks?.length && !content?.fileUrl && !lesson.videoUrl ? (
+      {!content?.blocks?.length && !content?.fileUrl && !lesson.videoUrl && !media ? (
         <p className="text-ink-500">
           Le contenu de cette leçon n’a pas encore été renseigné par le formateur.
         </p>

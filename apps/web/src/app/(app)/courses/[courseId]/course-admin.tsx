@@ -14,6 +14,7 @@ import {
   type FormState,
 } from '@/app/actions';
 import type { CourseDetail, LessonType } from '@/lib/types';
+import { LessonMediaUploader } from './lesson-media';
 
 const initialState: FormState = {};
 
@@ -287,6 +288,12 @@ function ModuleBlock({
               <span className="badge hidden shrink-0 bg-black/5 text-ink-500 sm:inline-flex">
                 {TYPE_LABEL[lesson.type]}
               </span>
+              <LessonMediaUploader
+                courseId={courseId}
+                lessonId={lesson.id}
+                lessonType={lesson.type}
+                media={lesson.media}
+              />
               {lesson.type === 'QUIZ' ? (
                 <Link
                   href={`/courses/${courseId}/lessons/${lesson.id}/quiz`}
