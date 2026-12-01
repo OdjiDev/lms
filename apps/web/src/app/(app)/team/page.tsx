@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revokeInvitationAction, resendInvitationAction } from '@/app/actions';
 import { apiSafe } from '@/lib/api';
@@ -13,6 +14,7 @@ import type {
 import { PageHeader } from '@/components/ui';
 import { ImportForm } from './import-form';
 import { InviteForm } from './invite-form';
+import { ShareLink } from './share-link';
 
 interface Member {
   id: string;
@@ -52,15 +54,23 @@ export default async function TeamPage() {
 
   const canInvite = active.role === 'OWNER' || active.role === 'ADMIN';
 
-  const [members, invitations, courses] = await Promise.all([
+  const [members, invitations, courses, organization, requestHeaders] = await Promise.all([
     apiSafe<Member[]>('/users'),
     apiSafe<Invitation[]>('/invitations'),
     apiSafe<Paginated<CourseCard>>('/courses?limit=100'),
+    apiSafe<{ id: string; name: string; slug: string }>('/organizations/current'),
+    headers(),
   ]);
 
   const memberList = members ?? [];
   const invitationList = invitations ?? [];
   const courseList = courses?.items ?? [];
+
+  const host = requestHeaders.get('host') ?? 'localhost:3000';
+  const proto =
+    requestHeaders.get('x-forwarded-proto') ??
+    (process.env.NODE_ENV === 'production' ? 'https' : 'http');
+  const joinUrl = organization ? `${proto}://${host}/join/${organization.slug}` : null;
 
   return (
     <div className="space-y-8">
@@ -68,6 +78,20 @@ export default async function TeamPage() {
         title="Équipe & invitations"
         subtitle="Gérez les accès à votre organisation et suivez les invitations en cours."
       />
+
+      {canInvite && joinUrl ? (
+        <section className="card p-5">
+          <h2 className="text-lg font-bold tracking-tight">Inscription autonome des apprenants</h2>
+          <p className="mt-1 max-w-2xl text-sm text-ink-500">
+            Partagez ce lien : toute personne peut créer son compte apprenant sur votre
+            organisation, puis s’inscrire aux cours et passer les évaluations. Aucune invitation
+            individuelle n’est nécessaire.
+          </p>
+          <div className="mt-4 max-w-2xl">
+            <ShareLink url={joinUrl} />
+          </div>
+        </section>
+      ) : null}
 
       {canInvite ? (
         <div className="grid gap-6 lg:grid-cols-2">

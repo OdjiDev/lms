@@ -6,7 +6,7 @@ import { Public } from '../../common/decorators/public.decorator';
 import { SkipTenant } from '../../common/decorators/skip-tenant.decorator';
 import type { AuthUser } from '../../common/types/request';
 import { AuthService } from './auth.service';
-import { LoginDto, RefreshDto, RegisterDto } from './dto/auth.dto';
+import { JoinDto, LoginDto, RefreshDto, RegisterDto } from './dto/auth.dto';
 
 function metaFrom(request: Request) {
   return {
@@ -24,6 +24,12 @@ export class AuthController {
   @Post('register')
   register(@Body() dto: RegisterDto, @Req() request: Request) {
     return this.auth.register(dto, metaFrom(request));
+  }
+
+  @Public()
+  @Post('join')
+  join(@Body() dto: JoinDto, @Req() request: Request) {
+    return this.auth.join(dto, metaFrom(request));
   }
 
   @Public()

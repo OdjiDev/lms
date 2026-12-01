@@ -2,13 +2,14 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { slugify } from '../../common/utils/slug';
 import type { TokenMeta } from './auth.types';
 import { TokenService, type TokenPair } from './token.service';
-import { LoginDto, RegisterDto } from './dto/auth.dto';
+import { JoinDto, LoginDto, RegisterDto } from './dto/auth.dto';
 import { hash, verify } from '@node-rs/argon2';
 
 const ARGON_OPTIONS = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
@@ -60,6 +61,72 @@ export class AuthService {
 
       const membership = await tx.membership.create({
         data: { organizationId: organization.id, userId: user.id, role: 'OWNER' },
+        include: { organization: true },
+      });
+
+      return { user, membership };
+    });
+
+    const pair = await this.tokens.issuePair(user, meta);
+
+    return {
+      ...pair,
+      user: {
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        avatarUrl: user.avatarUrl,
+      },
+      organizations: [
+        {
+          id: membership.organization.id,
+          name: membership.organization.name,
+          slug: membership.organization.slug,
+          role: membership.role,
+        },
+      ],
+      activeOrganizationId: membership.organizationId,
+    };
+  }
+
+  /**
+   * Inscription autonome d'un apprenant sur le lien public d'une organisation.
+   * Le compte rejoint l'organisation avec le rôle LEARNER.
+   */
+  async join(dto: JoinDto, meta: TokenMeta): Promise<SessionResponse> {
+    const email = dto.email.trim().toLowerCase();
+
+    const organization = await this.prisma.organization.findUnique({
+      where: { slug: dto.organizationSlug },
+    });
+    if (!organization || !organization.isActive) {
+      throw new NotFoundException("Cette organisation n'accepte pas d'inscription");
+    }
+
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      throw new ConflictException(
+        'Un compte existe déjà avec cet email. Connectez-vous plutôt.',
+      );
+    }
+
+    const passwordHash = await hash(dto.password, ARGON_OPTIONS);
+
+    const { user, membership } = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email,
+          passwordHash,
+          firstName: dto.firstName.trim(),
+          lastName: dto.lastName.trim(),
+          locale: dto.locale ?? organization.locale ?? 'fr',
+          lastLoginAt: new Date(),
+        },
+      });
+
+      const membership = await tx.membership.create({
+        data: { organizationId: organization.id, userId: user.id, role: 'LEARNER' },
         include: { organization: true },
       });
 

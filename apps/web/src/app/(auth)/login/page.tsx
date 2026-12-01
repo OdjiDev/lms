@@ -19,11 +19,19 @@ export default function LoginPage() {
         </Link>
       </p>
 
-      <div className="mt-8 rounded-xl border border-black/5 bg-white p-4 text-xs text-ink-500">
-        <p className="font-semibold text-ink-700">Comptes de démonstration</p>
-        <p className="mt-1">owner@yellow.academy · formateur@yellow.academy · apprenant@yellow.academy</p>
-        <p>Mot de passe : Yellow1234</p>
-      </div>
+      <p className="mt-2 text-sm text-ink-500">
+        Vous rejoignez une formation ? Utilisez le{' '}
+        <span className="font-semibold text-ink-900">lien d’inscription</span> fourni par votre
+        organisme.
+      </p>
+
+      {process.env.NODE_ENV !== 'production' ? (
+        <div className="mt-8 rounded-xl border border-black/5 bg-white p-4 text-xs text-ink-500">
+          <p className="font-semibold text-ink-700">Comptes de démonstration</p>
+          <p className="mt-1">owner@yellow.academy · formateur@yellow.academy · apprenant@yellow.academy</p>
+          <p>Mot de passe : Yellow1234</p>
+        </div>
+      ) : null}
     </div>
   );
 }
