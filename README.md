@@ -104,13 +104,15 @@ quand on passera à un accès DB par transaction avec `SET LOCAL app.org_id`.
 | Méthode | Route | Accès |
 | ------- | ----- | ----- |
 | POST | `/auth/register` | public — crée org + OWNER |
+| POST | `/auth/join` | **public** — inscription apprenant via le lien d'une organisation |
+| GET | `/organizations/public/:slug` | **public** — vitrine de la page d'inscription |
 | POST | `/auth/login` | public |
 | POST | `/auth/refresh` | public — rotation + détection de réutilisation |
 | POST | `/auth/logout` | public |
 | GET | `/auth/me` | authentifié |
 | GET | `/courses` | membres (apprenants : publiés uniquement) |
 | POST/PATCH | `/courses`, `/courses/:id` | staff |
-| POST | `/courses/:id/publish` | staff — exige ≥ 1 leçon |
+| POST | `/courses/:id/publish` | staff — exige un quiz final par module (≥ 1 question) |
 | POST | `/courses/:id/modules`, `/modules/:id/lessons` | staff |
 | POST | `/courses/:id/enroll` | membre |
 | GET | `/me/enrollments`, `/courses/:id/my-progress` | membre |
@@ -141,6 +143,7 @@ quand on passera à un accès DB par transaction avec `SET LOCAL app.org_id`.
 ## Quiz
 
 - Un quiz est rattaché à une leçon de type `QUIZ` (1 quiz par leçon, 2 à 6 propositions par question).
+- **Chaque module doit se terminer par un quiz** contenant au moins une question : la publication du cours est refusée sinon (message indiquant les modules à corriger).
 - La correction est **toujours serveur** : l'API apprenant ne renvoie jamais `correctOptionId` ni l'explication avant soumission.
 - Une tentative est historisée (`quiz_attempts`) ; le meilleur score fait foi.
 - Réussir le quiz (score ≥ seuil, 70 % par défaut) valide automatiquement la leçon et recalcule la progression.
@@ -185,6 +188,31 @@ quand on passera à un accès DB par transaction avec `SET LOCAL app.org_id`.
 - Le stockage local (SeaweedFS) est initialisé au démarrage : création du bucket `lms-media` et configuration CORS (`S3_AUTO_SETUP=true`).
 - Variables : `MEDIA_*` et `S3_*` documentées dans `apps/api/.env.example`.
 
+## Inscription autonome des apprenants
+
+- Chaque organisation dispose d'un **lien public** `https://<domaine>/join/<slug>`, copiable depuis **Équipe & invitations**.
+- La page charge la vitrine publique de l'organisation (`GET /organizations/public/:slug`), puis `POST /auth/join` crée le compte avec le rôle `LEARNER` et ouvre la session.
+- Aucune invitation individuelle n'est nécessaire ; les invitations par email restent disponibles pour attribuer un rôle ou un parcours précis.
+- Un compte existant ne peut pas être recréé : l'API invite à se connecter (`409`).
+- Une fois connecté, l'apprenant s'inscrit au cours de son choix, progresse, passe les quiz de module puis l'évaluation finale et obtient son certificat.
+
+## Déploiement
+
+Le VPS mono-domaine est prêt à l'emploi :
+
+```bash
+cp .env.production.example .env.production   # secrets + domaine
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+```
+
+- `Dockerfile.api` (NestJS + migrations Prisma au démarrage) et `Dockerfile.web` (Next.js standalone).
+- `docker-compose.prod.yml` : PostgreSQL 18, API, web, Caddy (HTTPS automatique) ; seul Caddy expose des ports.
+- `Caddyfile` route `/api/*` vers l'API et le reste vers le web.
+- Médias en stockage local sur le volume `mediadata` (`MEDIA_DRIVER=local`).
+- Sauvegardes : `./infra/backup.sh` (PostgreSQL + médias, rétention 14 jours).
+
+Guide complet, DNS, sauvegardes, restauration et dépannage : [`docs/deploiement-vps.md`](docs/deploiement-vps.md).
+
 ## Sécurité
 
 - Mots de passe : Argon2id (`@node-rs/argon2`, 19 MiB / 2 passes).
@@ -203,3 +231,4 @@ quand on passera à un accès DB par transaction avec `SET LOCAL app.org_id`.
 5. **Analytics** : temps de visionnage, taux d'abandon par leçon, cohortes.
 6. **RLS Postgres** activé + tests d'isolation inter-tenant.
 7. **Notifications** (Redis/BullMQ) : relances, échéances.
+8. ~~**Inscription autonome**~~ ✓ (lien public par organisation, compte apprenant direct).

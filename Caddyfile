@@ -1,0 +1,27 @@
+# Reverse proxy HTTPS — un seul domaine pour le web et l'API.
+# L'API NestJS est exposée sous /api/* (préfixe global et version /api/v1).
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+
+	# API, documentation OpenAPI et fichiers média signés.
+	handle /api/* {
+		reverse_proxy api:4000
+	}
+
+	# Application web (Next.js standalone).
+	handle {
+		reverse_proxy web:3000
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
