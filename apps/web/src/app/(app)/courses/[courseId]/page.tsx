@@ -125,6 +125,11 @@ export default async function CoursePage({
       <div className="grid gap-8 lg:grid-cols-[1.6fr_1fr]">
         <section>
           <h2 className="text-lg font-bold tracking-tight">Programme</h2>
+          {staff ? (
+            <p className="mt-1 text-xs text-ink-500">
+              Chaque module doit se terminer par un quiz pour que le cours puisse être publié.
+            </p>
+          ) : null}
           {course.modules.length === 0 ? (
             <div className="card mt-4 p-6 text-sm text-ink-500">
               Aucun module pour l’instant.

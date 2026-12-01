@@ -8,7 +8,7 @@
  *   formateur@yellow.academy  INSTRUCTOR
  *   apprenant@yellow.academy  LEARNER
  */
-import { CourseStatus, LessonType, PrismaClient, Role } from '@prisma/client';
+import { CourseStatus, EnrollmentStatus, LessonType, PrismaClient, Role } from '@prisma/client';
 import { hash } from '@node-rs/argon2';
 
 const prisma = new PrismaClient();
@@ -22,6 +22,65 @@ async function upsertUser(email: string, firstName: string, lastName: string) {
     update: {},
     create: { email, firstName, lastName, passwordHash, locale: 'fr' },
   });
+}
+
+interface SeedQuizQuestion {
+  prompt: string;
+  options: Array<{ id: string; text: string }>;
+  correctOptionId: string;
+  explanation: string;
+}
+
+/**
+ * Garantit qu'un module se termine par un quiz.
+ * Idempotent : réutilise le quiz existant et ne recrée pas les questions.
+ */
+async function ensureModuleQuiz(
+  moduleId: string,
+  title: string,
+  questions: SeedQuizQuestion[],
+  durationSec = 300,
+) {
+  const lessons = await prisma.lesson.findMany({
+    where: { moduleId },
+    orderBy: { position: 'desc' },
+  });
+  const lastPosition = lessons[0]?.position ?? -1;
+  const existing = lessons.find((lesson) => lesson.type === LessonType.QUIZ);
+
+  const quizLesson =
+    existing ??
+    (await prisma.lesson.create({
+      data: {
+        moduleId,
+        title,
+        type: LessonType.QUIZ,
+        durationSec,
+        position: lastPosition + 1,
+      },
+    }));
+
+  if (existing && existing.position !== lastPosition) {
+    await prisma.lesson.update({
+      where: { id: existing.id },
+      data: { position: lastPosition + 1 },
+    });
+  }
+
+  const quiz = await prisma.quiz.findUnique({ where: { lessonId: quizLesson.id } });
+  if (!quiz) {
+    await prisma.quiz.create({
+      data: {
+        lessonId: quizLesson.id,
+        passingScore: 70,
+        questions: {
+          create: questions.map((question, index) => ({ ...question, position: index })),
+        },
+      },
+    });
+  }
+
+  return quizLesson;
 }
 
 async function main(): Promise<void> {
@@ -137,7 +196,55 @@ async function main(): Promise<void> {
       include: { modules: { include: { lessons: true } } },
     }));
 
-  const lessons = course.modules.flatMap((m) => m.lessons);
+  const orderedModules = [...course.modules].sort((a, b) => a.position - b.position);
+  const lessons = orderedModules.flatMap((module) =>
+    [...module.lessons].sort((a, b) => a.position - b.position),
+  );
+
+  // ── Quiz de fin de module 1 (idempotent) ─────────────────────────────
+  if (orderedModules[0]) {
+    await ensureModuleQuiz(orderedModules[0].id, 'Quiz — Comprendre l’écosystème', [
+      {
+        prompt: 'Que faut-il cartographier en priorité à votre arrivée ?',
+        options: [
+          { id: 'o0', text: 'Les parties prenantes et leurs attentes' },
+          { id: 'o1', text: 'Toutes les tâches de l’entreprise' },
+          { id: 'o2', text: 'Les mots de passe des outils' },
+        ],
+        correctOptionId: 'o0',
+        explanation:
+          'Comprendre qui influence votre travail et ce qu’ils attendent de vous accélère votre intégration.',
+      },
+      {
+        prompt: 'À quoi sert une carte des influences ?',
+        options: [
+          { id: 'o0', text: 'À reproduire l’organigramme officiel' },
+          {
+            id: 'o1',
+            text: 'À comprendre qui décide et qui influence réellement les décisions',
+          },
+          { id: 'o2', text: 'À lister toutes les réunions de l’année' },
+        ],
+        correctOptionId: 'o1',
+        explanation:
+          'L’organigramme montre la structure ; la carte des influences montre comment les décisions se prennent.',
+      },
+      {
+        prompt: 'Quel réflexe adopter pendant les premiers jours ?',
+        options: [
+          { id: 'o0', text: 'Proposer immédiatement une réorganisation' },
+          {
+            id: 'o1',
+            text: 'Observer, poser des questions et documenter ce que vous apprenez',
+          },
+          { id: 'o2', text: 'Attendre que les consignes arrivent' },
+        ],
+        correctOptionId: 'o1',
+        explanation:
+          'Comprendre avant d’agir permet de poser les bonnes questions et de gagner la confiance.',
+      },
+    ]);
+  }
 
   // ── Quiz de démonstration (idempotent) ───────────────────────────────
   const QUIZ_TITLE = 'Quiz — Les fondamentaux de l’onboarding';
@@ -235,10 +342,15 @@ async function main(): Promise<void> {
     }),
   ]);
 
+  const onboardingProgress = total === 0 ? 0 : Math.round((completed / total) * 100);
+  const onboardingDone = onboardingProgress >= 100;
+
   await prisma.enrollment.update({
     where: { id: enrollment.id },
     data: {
-      progressPct: total === 0 ? 0 : Math.round((completed / total) * 100),
+      progressPct: onboardingProgress,
+      status: onboardingDone ? EnrollmentStatus.COMPLETED : EnrollmentStatus.ACTIVE,
+      completedAt: onboardingDone ? new Date() : null,
       lastAccessAt: new Date(),
     },
   });
@@ -793,13 +905,226 @@ async function main(): Promise<void> {
     }));
 
   const dbLessons = dbCourse.modules.flatMap((module) => module.lessons);
+  const dbModules = [...dbCourse.modules].sort((a, b) => a.position - b.position);
+
+  // ── Un quiz de fin de module pour les modules 1 à 5 ─────────────────
+  const DB_MODULE_QUIZZES: Array<{ title: string; questions: SeedQuizQuestion[] }> = [
+    {
+      title: 'Quiz — Module 1 : Concevoir avant de coder',
+      questions: [
+        {
+          prompt: 'Quelles sont les trois questions qui structurent un modèle de données ?',
+          options: [
+            { id: 'o0', text: 'Entités, relations et règles de gestion' },
+            { id: 'o1', text: 'Couleurs, polices et mise en page' },
+            { id: 'o2', text: 'Langage, framework et hébergeur' },
+          ],
+          correctOptionId: 'o0',
+          explanation:
+            'Un modèle décrit les entités du domaine, leurs relations et les invariants à garantir.',
+        },
+        {
+          prompt: 'Dans une relation 1-N, de quel côté placer la clé étrangère ?',
+          options: [
+            { id: 'o0', text: 'Du côté « 1 »' },
+            { id: 'o1', text: 'Du côté « N »' },
+            { id: 'o2', text: 'Dans une table d’association systématique' },
+          ],
+          correctOptionId: 'o1',
+          explanation:
+            'La table du côté « N » porte la clé étrangère vers la table du côté « 1 ».',
+        },
+        {
+          prompt: 'Pourquoi préférer une clé de substitution à une clé métier ?',
+          options: [
+            { id: 'o0', text: 'Elle est plus lisible pour les utilisateurs' },
+            { id: 'o1', text: 'Elle reste stable même si la donnée métier change' },
+            { id: 'o2', text: 'Elle supprime le besoin d’index' },
+          ],
+          correctOptionId: 'o1',
+          explanation:
+            'Un email ou un code peut changer ; une clé technique stable évite de propager ces changements.',
+        },
+      ],
+    },
+    {
+      title: 'Quiz — Module 2 : Le relationnel et la normalisation',
+      questions: [
+        {
+          prompt: 'Que garantit une clé étrangère ?',
+          options: [
+            {
+              id: 'o0',
+              text: 'Qu’une ligne référence une ligne existante dans une autre table',
+            },
+            { id: 'o1', text: 'Que toutes les colonnes sont indexées' },
+            { id: 'o2', text: 'Que les données sont chiffrées' },
+          ],
+          correctOptionId: 'o0',
+          explanation: 'La clé étrangère assure l’intégrité référentielle entre deux tables.',
+        },
+        {
+          prompt: 'Que supprime la troisième forme normale (3FN) ?',
+          options: [
+            { id: 'o0', text: 'Les valeurs atomiques' },
+            { id: 'o1', text: 'Les dépendances transitives entre attributs non clés' },
+            { id: 'o2', text: 'Les clés primaires composites' },
+          ],
+          correctOptionId: 'o1',
+          explanation:
+            'En 3FN, chaque attribut non clé dépend uniquement de la clé, pas d’un autre attribut.',
+        },
+        {
+          prompt: 'Quand la dénormalisation est-elle acceptable ?',
+          options: [
+            { id: 'o0', text: 'Dès le premier jour, pour simplifier le schéma' },
+            {
+              id: 'o1',
+              text: 'Après une mesure de performance, avec un mécanisme garantissant la cohérence',
+            },
+            { id: 'o2', text: 'Quand on ne veut pas écrire de jointures' },
+          ],
+          correctOptionId: 'o1',
+          explanation:
+            'On dénormalise pour un besoin mesuré, jamais par confort, et la cohérence doit être garantie.',
+        },
+      ],
+    },
+    {
+      title: 'Quiz — Module 3 : SQL, définir et interroger',
+      questions: [
+        {
+          prompt: 'Que fait un LEFT JOIN ?',
+          options: [
+            { id: 'o0', text: 'Il ne garde que les lignes présentes des deux côtés' },
+            { id: 'o1', text: 'Il conserve toutes les lignes de la table de gauche' },
+            { id: 'o2', text: 'Il trie automatiquement le résultat' },
+          ],
+          correctOptionId: 'o1',
+          explanation:
+            'LEFT JOIN conserve la table de gauche, même sans correspondance à droite.',
+        },
+        {
+          prompt: 'Où filtrer une colonne de la table de droite dans un LEFT JOIN ?',
+          options: [
+            { id: 'o0', text: 'Dans le WHERE' },
+            { id: 'o1', text: 'Dans le ON' },
+            { id: 'o2', text: 'Dans le ORDER BY' },
+          ],
+          correctOptionId: 'o1',
+          explanation:
+            'Un filtre dans le WHERE sur la table de droite annule le LEFT JOIN : la condition doit aller dans le ON.',
+        },
+        {
+          prompt: 'À quoi sert ROW_NUMBER() ?',
+          options: [
+            { id: 'o0', text: 'À numéroter des lignes sans les regrouper' },
+            { id: 'o1', text: 'À supprimer les doublons' },
+            { id: 'o2', text: 'À créer une clé primaire' },
+          ],
+          correctOptionId: 'o0',
+          explanation:
+            'ROW_NUMBER attribue un numéro par ligne selon un ordre, sans réduire le résultat.',
+        },
+      ],
+    },
+    {
+      title: 'Quiz — Module 4 : Administrer PostgreSQL',
+      questions: [
+        {
+          prompt: 'Pourquoi l’application ne doit-elle pas se connecter en superutilisateur ?',
+          options: [
+            { id: 'o0', text: 'Pour appliquer le principe du moindre privilège' },
+            { id: 'o1', text: 'Parce que PostgreSQL l’interdit' },
+            { id: 'o2', text: 'Pour accélérer les requêtes' },
+          ],
+          correctOptionId: 'o0',
+          explanation:
+            'Un rôle applicatif limité ne peut pas casser la structure ni administrer le serveur.',
+        },
+        {
+          prompt: 'Quel niveau d’isolation PostgreSQL applique-t-il par défaut ?',
+          options: [
+            { id: 'o0', text: 'READ COMMITTED' },
+            { id: 'o1', text: 'REPEATABLE READ' },
+            { id: 'o2', text: 'SERIALIZABLE' },
+          ],
+          correctOptionId: 'o0',
+          explanation:
+            'Par défaut, PostgreSQL est en READ COMMITTED ; chaque requête voit un instantané cohérent.',
+        },
+        {
+          prompt: 'Que fait VACUUM sur une table PostgreSQL ?',
+          options: [
+            { id: 'o0', text: 'Il supprime les colonnes inutilisées' },
+            {
+              id: 'o1',
+              text: 'Il récupère l’espace des lignes mortes et limite le gonflement',
+            },
+            { id: 'o2', text: 'Il réindexe automatiquement toutes les clés primaires' },
+          ],
+          correctOptionId: 'o1',
+          explanation:
+            'PostgreSQL conserve les anciennes versions de lignes : VACUUM réutilise cet espace.',
+        },
+      ],
+    },
+    {
+      title: 'Quiz — Module 5 : Performance et continuité',
+      questions: [
+        {
+          prompt: 'Quel est le coût principal d’un index ?',
+          options: [
+            { id: 'o0', text: 'Il ralentit les lectures' },
+            {
+              id: 'o1',
+              text: 'Il alourdit les écritures et occupe de l’espace disque',
+            },
+            { id: 'o2', text: 'Il empêche les transactions' },
+          ],
+          correctOptionId: 'o1',
+          explanation:
+            'Chaque INSERT, UPDATE ou DELETE doit maintenir l’index : c’est une taxe sur les écritures.',
+        },
+        {
+          prompt: 'Que compare EXPLAIN ANALYZE ?',
+          options: [
+            { id: 'o0', text: 'Le coût estimé et le temps réel d’exécution' },
+            { id: 'o1', text: 'Le disque et la mémoire du serveur' },
+            { id: 'o2', text: 'Deux requêtes SQL différentes' },
+          ],
+          correctOptionId: 'o0',
+          explanation:
+            'EXPLAIN ANALYZE exécute la requête et compare les estimations aux mesures réelles.',
+        },
+        {
+          prompt: 'Que permet le PITR (Point-In-Time Recovery) ?',
+          options: [
+            { id: 'o0', text: 'Revenir à un instant précis en rejouant les WAL' },
+            { id: 'o1', text: 'Compresser automatiquement les tables' },
+            { id: 'o2', text: 'Répliquer les données vers MySQL' },
+          ],
+          correctOptionId: 'o0',
+          explanation:
+            'Le PITR combine une sauvegarde physique et l’archivage des WAL pour viser un instant précis.',
+        },
+      ],
+    },
+  ];
+
+  for (const [index, moduleQuiz] of DB_MODULE_QUIZZES.entries()) {
+    const module = dbModules[index];
+    if (module) {
+      await ensureModuleQuiz(module.id, moduleQuiz.title, moduleQuiz.questions);
+    }
+  }
+
   const dbQuizTitle = 'Quiz — Concevoir et administrer une base de données';
   const dbQuizLesson =
     dbLessons.find((lesson) => lesson.title === dbQuizTitle) ??
     (await prisma.lesson.create({
       data: {
-        moduleId:
-          dbCourse.modules[dbCourse.modules.length - 1]?.id ?? dbCourse.modules[0]!.id,
+        moduleId: dbModules[dbModules.length - 1]?.id ?? dbModules[0]!.id,
         title: dbQuizTitle,
         type: LessonType.QUIZ,
         durationSec: 480,
@@ -938,7 +1263,7 @@ async function main(): Promise<void> {
     });
   }
 
-  await prisma.enrollment.upsert({
+  const dbEnrollment = await prisma.enrollment.upsert({
     where: { courseId_userId: { courseId: dbCourse.id, userId: learner.id } },
     update: {},
     create: {
@@ -948,7 +1273,26 @@ async function main(): Promise<void> {
     },
   });
 
-  console.log(`📚 Cours de démonstration : ${dbCourse.title} (${dbLessons.length} leçons)`);
+  const [dbTotalLessons, dbCompletedLessons] = await Promise.all([
+    prisma.lesson.count({ where: { module: { courseId: dbCourse.id } } }),
+    prisma.lessonProgress.count({
+      where: { enrollmentId: dbEnrollment.id, completedAt: { not: null } },
+    }),
+  ]);
+
+  await prisma.enrollment.update({
+    where: { id: dbEnrollment.id },
+    data: {
+      progressPct:
+        dbTotalLessons === 0 ? 0 : Math.round((dbCompletedLessons / dbTotalLessons) * 100),
+    },
+  });
+
+  const dbLessonCount = await prisma.lesson.count({
+    where: { module: { courseId: dbCourse.id } },
+  });
+
+  console.log(`📚 Cours de démonstration : ${dbCourse.title} (${dbLessonCount} leçons)`);
 
   console.log(`
 ✅ Seed terminé

@@ -4,10 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { CourseStatus, Prisma, type Role } from '@prisma/client';
+import { CourseStatus, EnrollmentStatus, LessonType, Prisma, type Role } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { slugify } from '../../common/utils/slug';
 import type { TenantContext } from '../../common/types/request';
+import { EnrollmentsService } from '../enrollments/enrollments.service';
 import { MediaService } from '../media/media.service';
 import {
   CreateCourseDto,
@@ -41,6 +42,7 @@ export class CoursesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly media: MediaService,
+    private readonly enrollments: EnrollmentsService,
   ) {}
 
   // ───────────────────────────── Cours ─────────────────────────────
@@ -161,17 +163,52 @@ export class CoursesService {
     });
   }
 
-  /** Publier exige un contenu minimal : au moins une leçon. */
+  /**
+   * Publier exige un contenu minimal et une évaluation par module :
+   * chaque module doit se terminer par un quiz.
+   */
   async publish(tenant: TenantContext, courseId: string) {
     const course = await this.prisma.course.findFirst({
       where: { id: courseId, organizationId: tenant.organizationId },
-      include: { _count: { select: { modules: true } } },
+      include: {
+        modules: {
+          orderBy: { position: 'asc' },
+          include: {
+            lessons: {
+              orderBy: { position: 'asc' },
+              select: {
+                type: true,
+                title: true,
+                quiz: { select: { _count: { select: { questions: true } } } },
+              },
+            },
+          },
+        },
+      },
     });
     if (!course) throw new NotFoundException('Cours introuvable');
 
-    const lessons = await this.prisma.lesson.count({ where: { module: { courseId } } });
-    if (lessons === 0) {
+    if (course.modules.length === 0) {
+      throw new BadRequestException('Ajoutez au moins un module avant de publier');
+    }
+
+    const lessonCount = course.modules.reduce((total, module) => total + module.lessons.length, 0);
+    if (lessonCount === 0) {
       throw new BadRequestException('Ajoutez au moins une leçon avant de publier');
+    }
+
+    const incomplete = course.modules.filter((module) => {
+      const lastLesson = module.lessons[module.lessons.length - 1];
+      if (!lastLesson || lastLesson.type !== LessonType.QUIZ) return true;
+      return (lastLesson.quiz?._count.questions ?? 0) === 0;
+    });
+
+    if (incomplete.length > 0) {
+      throw new BadRequestException(
+        `Chaque module doit se terminer par un quiz contenant au moins une question. À corriger : ${incomplete
+          .map((module) => `« ${module.title} »`)
+          .join(', ')}.`,
+      );
     }
 
     return this.prisma.course.update({
@@ -239,6 +276,7 @@ export class CoursesService {
 
     await this.media.purgeAssets({ moduleId });
     await this.prisma.module.delete({ where: { id: moduleId } });
+    await this.recomputeCourseProgress(module.courseId);
     return { success: true };
   }
 
@@ -251,7 +289,7 @@ export class CoursesService {
     const position =
       dto.position ?? (await this.prisma.lesson.count({ where: { moduleId } }));
 
-    return this.prisma.lesson.create({
+    const lesson = await this.prisma.lesson.create({
       data: {
         moduleId,
         title: dto.title.trim(),
@@ -263,6 +301,9 @@ export class CoursesService {
         isPreview: dto.isPreview ?? false,
       },
     });
+
+    await this.recomputeCourseProgress(module.courseId);
+    return lesson;
   }
 
   async updateLesson(tenant: TenantContext, lessonId: string, dto: UpdateLessonDto) {
@@ -279,13 +320,33 @@ export class CoursesService {
   }
 
   async removeLesson(tenant: TenantContext, lessonId: string) {
-    await this.assertLesson(tenant.organizationId, lessonId);
+    const lesson = await this.prisma.lesson.findFirst({
+      where: { id: lessonId, module: { course: { organizationId: tenant.organizationId } } },
+      select: { id: true, module: { select: { courseId: true } } },
+    });
+    if (!lesson) throw new NotFoundException('Leçon introuvable');
+
     await this.media.purgeAssets({ lessonId });
     await this.prisma.lesson.delete({ where: { id: lessonId } });
+    await this.recomputeCourseProgress(lesson.module.courseId);
     return { success: true };
   }
 
   // ──────────────────────────── Helpers ────────────────────────────
+
+  /** Après un changement de programme, la progression des inscrits doit rester juste. */
+  private async recomputeCourseProgress(courseId: string) {
+    const enrollments = await this.prisma.enrollment.findMany({
+      where: { courseId, status: { not: EnrollmentStatus.CANCELLED } },
+      select: { id: true },
+    });
+
+    await Promise.all(
+      enrollments.map((enrollment) =>
+        this.enrollments.recomputeProgress(enrollment.id, courseId, { touchAccess: false }),
+      ),
+    );
+  }
 
   private async assertCourse(organizationId: string, courseId: string) {
     const course = await this.prisma.course.findFirst({

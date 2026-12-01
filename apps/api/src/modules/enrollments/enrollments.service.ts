@@ -174,7 +174,11 @@ export class EnrollmentsService {
    * Recalcule et persiste la progression d'une inscription à partir de la base.
    * Utilisé après une complétion manuelle ou la réussite d'un quiz.
    */
-  async recomputeProgress(enrollmentId: string, courseId: string) {
+  async recomputeProgress(
+    enrollmentId: string,
+    courseId: string,
+    options: { touchAccess?: boolean } = {},
+  ) {
     const enrollment = await this.prisma.enrollment.findUnique({
       where: { id: enrollmentId },
       select: {
@@ -201,7 +205,7 @@ export class EnrollmentsService {
       where: { id: enrollmentId },
       data: {
         progressPct,
-        lastAccessAt: new Date(),
+        lastAccessAt: options.touchAccess === false ? undefined : new Date(),
         status: isDone ? EnrollmentStatus.COMPLETED : EnrollmentStatus.ACTIVE,
         completedAt: isDone ? (enrollment.completedAt ?? new Date()) : null,
       },
