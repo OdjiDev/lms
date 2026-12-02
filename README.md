@@ -198,10 +198,16 @@ quand on passera à un accès DB par transaction avec `SET LOCAL app.org_id`.
 
 ## Déploiement
 
-Le VPS mono-domaine est prêt à l'emploi :
+Le VPS mono-domaine est prêt à l'emploi. Sur un Ubuntu 24.04 neuf, un seul script
+installe Docker, le swap, le pare-feu, clone le dépôt et génère les secrets :
 
 ```bash
-cp .env.production.example .env.production   # secrets + domaine
+sudo ./infra/bootstrap-vps.sh lms.exemple.com
+```
+
+Puis :
+
+```bash
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
 ```
 
@@ -209,6 +215,7 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --bui
 - `docker-compose.prod.yml` : PostgreSQL 18, API, web, Caddy (HTTPS automatique) ; seul Caddy expose des ports.
 - `Caddyfile` route `/api/*` vers l'API et le reste vers le web.
 - Médias en stockage local sur le volume `mediadata` (`MEDIA_DRIVER=local`).
+- Seed de démonstration : `ts-node prisma/seed.ts` ; mot de passe des comptes de démo à remplacer via `prisma/secure-demo.ts`.
 - Sauvegardes : `./infra/backup.sh` (PostgreSQL + médias, rétention 14 jours).
 
 Guide complet, DNS, sauvegardes, restauration et dépannage : [`docs/deploiement-vps.md`](docs/deploiement-vps.md).

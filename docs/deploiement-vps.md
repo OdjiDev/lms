@@ -10,13 +10,34 @@ Internet ──HTTPS──▶ Caddy ──/api/*──▶ api:4000 (NestJS)
                                           └──▶ postgres:5432
 ```
 
-## 1. Prérequis
+## 1. Prérequis et dimensionnement
 
-- VPS Linux (Ubuntu 22.04/24.04) — **2 vCPU et 2 Go de RAM minimum**
-  (le build Next.js est gourmand ; ajoutez 2 Go de swap si la RAM est juste).
+| Usage | vCPU | RAM | Disque | Ordre de prix |
+| ----- | ---- | --- | ------ | ------------- |
+| Démo, jusqu'à ~200 apprenants | 2 | 4 Go | 40 Go SSD | 4 à 6 €/mois |
+| Production, jusqu'à ~2000 apprenants | 4 | 8 Go | 80 Go SSD | 8 à 15 €/mois |
+
+Évitez 2 Go de RAM pour un premier déploiement : le build Next.js et l'installation
+des dépendances dépassent cette limite, et le serveur se met à swapper pendant
+plusieurs dizaines de minutes. 4 Go sont confortables ; 2 Go restent possibles avec
+2 Go de swap (le script d'amorçage le crée automatiquement).
+
+- VPS Linux **Ubuntu 24.04 LTS** (Debian 12 fonctionne aussi).
 - Un nom de domaine dont vous gérez le DNS.
-- Docker Engine + plugin `docker compose`.
-- Les ports **80** et **443** ouverts (le reste peut être fermé).
+- Les ports **22**, **80** et **443** accessibles.
+
+### Amorçage en une commande
+
+`infra/bootstrap-vps.sh` installe Docker et le plugin compose, crée le swap, active
+le pare-feu (22/80/443), clone le dépôt dans `/srv/lms` et génère un
+`.env.production` complet (mot de passe PostgreSQL, secrets JWT et médias) :
+
+```bash
+sudo ./infra/bootstrap-vps.sh lms.exemple.com
+```
+
+Pour une installation manuelle, les sections 3 et 4 ci-dessous détaillent les mêmes
+étapes :
 
 ```bash
 # Ubuntu
@@ -24,6 +45,32 @@ curl -fsSL https://get.docker.com | sh
 sudo usermod -aG docker "$USER"   # puis se reconnecter
 docker compose version
 ```
+
+### Fournisseurs courants
+
+Tous proposent une image Ubuntu 24.04 et une IP publique :
+
+- **Hetzner Cloud** — le meilleur rapport prix/performance en Europe (CX22 : 2 vCPU,
+  4 Go, 40 Go) ; datacenters en Allemagne, Finlande, États-Unis.
+- **OVHcloud VPS** — réseau européen, interface et support en français.
+- **Scaleway** — bonnes performances, facturation horaire, Paris.
+- **Contabo** — disque généreux, CPU plus lents (build plus long).
+- **DigitalOcean / Linode** — mise en route très simple, tarifs plus élevés.
+
+Choisissez la région la plus proche de vos apprenants : le LMS sert surtout des
+pages HTML et des vidéos, la latence compte moins que pour un jeu, mais rester sur
+le même continent améliore nettement le confort.
+
+```bash
+# ufw : n'ouvrir que SSH, HTTP et HTTPS
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+```
+
+Téléchargez l'image Ubuntu 24.04, ajoutez votre clé SSH publique à la création du
+serveur, puis connectez-vous en `root` ou avec un utilisateur `sudo`.
 
 ## 2. DNS
 
@@ -38,6 +85,8 @@ Sans DNS correct, Let's Encrypt refusera d'émettre le certificat.
 
 ## 3. Récupérer le code
 
+> Déjà fait par `infra/bootstrap-vps.sh`.
+
 ```bash
 sudo mkdir -p /srv && sudo chown "$USER" /srv
 git clone https://github.com/OdjiDev/lms.git /srv/lms
@@ -45,6 +94,9 @@ cd /srv/lms
 ```
 
 ## 4. Configuration
+
+> Déjà fait par `infra/bootstrap-vps.sh`, qui écrit un `.env.production` avec des
+> secrets aléatoires. Les étapes ci-dessous servent aux installations manuelles.
 
 ```bash
 cp .env.production.example .env.production
@@ -58,14 +110,14 @@ Renseignez au minimum :
 | `POSTGRES_PASSWORD` | mot de passe fort, sans caractères à encoder |
 | `DATABASE_URL` | même mot de passe, hôte `postgres`, port `5432` |
 | `WEB_ORIGIN` | `https://lms.exemple.com` |
-| `JWT_ACCESS_SECRET` | `openssl rand -base64 48` |
-| `MEDIA_SIGNING_SECRET` | `openssl rand -base64 32` |
+| `JWT_ACCESS_SECRET` | `openssl rand -hex 48` |
+| `MEDIA_SIGNING_SECRET` | `openssl rand -hex 32` |
 | `MEDIA_PUBLIC_URL` | `https://lms.exemple.com/api/v1` |
 
 ```bash
-# Générer les secrets directement dans le fichier
-sed -i "s|^JWT_ACCESS_SECRET=.*|JWT_ACCESS_SECRET=$(openssl rand -base64 48)|" .env.production
-sed -i "s|^MEDIA_SIGNING_SECRET=.*|MEDIA_SIGNING_SECRET=$(openssl rand -base64 32)|" .env.production
+# Générer les secrets directement dans le fichier (hexadécimal : rien à échapper)
+sed -i "s|^JWT_ACCESS_SECRET=.*|JWT_ACCESS_SECRET=$(openssl rand -hex 48)|" .env.production
+sed -i "s|^MEDIA_SIGNING_SECRET=.*|MEDIA_SIGNING_SECRET=$(openssl rand -hex 32)|" .env.production
 chmod 600 .env.production
 ```
 
@@ -103,8 +155,17 @@ docker compose --env-file .env.production -f docker-compose.prod.yml \
 ```
 
 > ⚠️ Les comptes de démonstration ont un mot de passe public (`Yellow1234`).
-> Sur un serveur accessible depuis Internet : connectez-vous, changez les mots de
-> passe, ou supprimez ces comptes avant d'ouvrir le service.
+> Avant d'ouvrir le service, remplacez-le et révoquez leurs sessions :
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  exec -T api node_modules/.bin/ts-node prisma/secure-demo.ts 'VotreMotDePasse123'
+```
+
+Le script met à jour `owner@`, `formateur@` et `apprenant@yellow.academy`, révoque
+les refresh tokens existants et affiche le récapitulatif. Le nouveau mot de passe
+n'est pas stocké : conservez-le dans votre gestionnaire de mots de passe. Pour ne
+traiter qu'un compte, ajoutez son email en second argument.
 
 ### Option B — espace vierge
 
