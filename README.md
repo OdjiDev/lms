@@ -217,6 +217,8 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --bui
 - Médias en stockage local sur le volume `mediadata` (`MEDIA_DRIVER=local`).
 - Seed de démonstration : `ts-node prisma/seed.ts` ; mot de passe des comptes de démo à remplacer via `prisma/secure-demo.ts`.
 - Sauvegardes : `./infra/backup.sh` (PostgreSQL + médias, rétention 14 jours).
+- Reverse proxy existant sur 80/443 : `LMS_HOST_PROXY=1` active `docker-compose.hostproxy.yml` (Caddy désactivé, `lms-web`/`lms-api` sur le réseau `webnet`, bloc nginx dans `infra/nginx/`).
+- Déploiement continu : `.github/workflows/deploy.yml` — push sur `main` → vérifications → SSH par clé dédiée → `infra/deploy.sh` ; secrets et variables décrits dans [`docs/ci-cd.md`](docs/ci-cd.md).
 
 Guide complet, DNS, sauvegardes, restauration et dépannage : [`docs/deploiement-vps.md`](docs/deploiement-vps.md).
 

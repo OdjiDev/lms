@@ -142,6 +142,38 @@ curl -fsS https://lms.exemple.com/api/v1/health
 curl -fsSI https://lms.exemple.com/ | head -n 1
 ```
 
+### Derrière un reverse proxy existant (nginx déjà sur 80/443)
+
+Si le serveur héberge déjà un proxy sur les ports 80 et 443 (par exemple un
+conteneur `nginx_proxy` connecté au réseau Docker `webnet`), Caddy ne peut pas
+s'appliquer. On utilise alors la surcharge `docker-compose.hostproxy.yml` :
+
+1. Dans `.env.production`, mettre `LMS_HOST_PROXY=1` et
+   `DOMAIN=elearning.numeriquesolution.com`.
+2. `infra/deploy.sh` ajoute automatiquement `-f docker-compose.hostproxy.yml` :
+   Caddy est désactivé, `lms-web` et `lms-api` rejoignent le réseau `webnet`.
+3. Ajouter le bloc nginx du domaine (modèle fourni :
+   `infra/nginx/elearning.numeriquesolution.com.conf`) dans `/opt/proxy/conf.d/`,
+   puis recharger le proxy :
+
+```bash
+sudo cp /srv/lms/infra/nginx/elearning.numeriquesolution.com.conf /opt/proxy/conf.d/
+docker exec nginx_proxy nginx -t && docker exec nginx_proxy nginx -s reload
+```
+
+Le certificat Cloudflare Origin (`/opt/proxy/certs/cloudflare.crt`, SAN
+`*.numeriquesolution.com`) doit être utilisé côté proxy et le mode SSL/TLS de
+Cloudflare réglé sur **Full (strict)**, l'enregistrement DNS `elearning` étant
+proxifié (nuage orange). Vérifier ensuite :
+
+```bash
+curl -fsS https://elearning.numeriquesolution.com/api/v1/health
+curl -fsSI https://elearning.numeriquesolution.com/ | head -n 1
+```
+
+> Avec Cloudflare, aucune émission Let's Encrypt n'est nécessaire : le proxy
+> existant sert déjà le certificat d'origine pour `*.numeriquesolution.com`.
+
 ## 6. Créer l'organisation et le catalogue
 
 ### Option A — démonstration (contenu de test déjà prêt)
@@ -199,13 +231,17 @@ certificat est émis automatiquement.
 
 ## 9. Mise à jour
 
+Une fois le pipeline GitHub Actions configuré (voir [`docs/ci-cd.md`](ci-cd.md)),
+chaque push sur `main` vérifie le code puis déploie sur le VPS. Le déploiement
+manuel reste possible à tout moment :
+
 ```bash
 cd /srv/lms
-git pull
-docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+./infra/deploy.sh
 ```
 
-Les migrations sont rejouées automatiquement au redémarrage de l'API.
+Le script récupère `origin/main`, reconstruit les images et attend que l'API
+réponde. Les migrations sont rejouées automatiquement au redémarrage de l'API.
 Faites une sauvegarde avant chaque mise à jour.
 
 ## 10. Sauvegardes

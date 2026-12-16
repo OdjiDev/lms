@@ -1,0 +1,33 @@
+# Surcharge pour un VPS qui a déjà un reverse proxy sur les ports 80/443
+# (cas de numeriquesolution.com : conteneur nginx_proxy sur le réseau webnet).
+# Le service Caddy est désactivé ; web et api rejoignent le réseau partagé
+# `webnet` pour être joignables par le proxy existant sous les noms lms-web
+# et lms-api.
+#
+#   docker compose --env-file .env.production \
+#     -f docker-compose.prod.yml -f docker-compose.hostproxy.yml up -d --build
+#
+# Côté nginx (hôte) : router /api/ vers lms-api:4000 et le reste vers lms-web:3000.
+# Voir docs/deploiement-vps.md (« Derrière un reverse proxy existant »).
+
+services:
+  caddy:
+    profiles: ["caddy"]
+
+  api:
+    container_name: lms-api
+    networks:
+      lms: {}
+      webnet:
+        aliases: [lms-api]
+
+  web:
+    container_name: lms-web
+    networks:
+      lms: {}
+      webnet:
+        aliases: [lms-web]
+
+networks:
+  webnet:
+    external: true
