@@ -9,7 +9,7 @@ function cookieOptions(maxAge: number) {
 
 /**
  * Acceptation d'invitation : l'API renvoie une session, le handler pose
- * les mêmes cookies que /api/auth/login.
+ * les mêmes cookies que /bff/auth/login.
  */
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;

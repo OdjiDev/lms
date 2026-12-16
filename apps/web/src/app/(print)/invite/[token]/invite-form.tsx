@@ -35,7 +35,7 @@ export function InviteForm({
 
     setPending(true);
     try {
-      const response = await fetch('/api/invitations/accept', {
+      const response = await fetch('/bff/invitations/accept', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

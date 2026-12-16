@@ -22,7 +22,7 @@ export function JoinForm({ organizationSlug }: { organizationSlug: string }) {
       password: String(data.get('password') ?? ''),
     };
 
-    const response = await fetch('/api/auth/join', {
+    const response = await fetch('/bff/auth/join', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

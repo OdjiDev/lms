@@ -34,7 +34,7 @@ export function AppShell({
   const initials = `${user.firstName[0] ?? ''}${user.lastName[0] ?? ''}`.toUpperCase();
 
   async function logout() {
-    await fetch('/api/auth/logout', { method: 'POST' });
+    await fetch('/bff/auth/logout', { method: 'POST' });
     router.replace('/login');
     router.refresh();
   }
