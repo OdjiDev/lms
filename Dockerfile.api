@@ -8,6 +8,12 @@ ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
     PRISMA_ENGINES_CHECKSUM_IGNORE_MISSING=1
 
+# `openssl` permet à Prisma de détecter OpenSSL 3 (Debian 12) au lieu de
+# retomber sur le moteur openssl-1.1.x, absent de l'image.
+RUN apt-get update -y \
+    && apt-get install -y --no-install-recommends openssl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
 WORKDIR /app
 
@@ -33,11 +39,20 @@ FROM node:22-bookworm-slim AS runner
 ENV NODE_ENV=production \
     PORT=4000
 
+# Moteur Prisma + `prisma migrate deploy` : nécessite OpenSSL à l'exécution.
+RUN apt-get update -y \
+    && apt-get install -y --no-install-recommends openssl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
-# node_modules complet (les liens symboliques pnpm restent valides).
+# node_modules est hissé à la racine (node-linker=hoisted dans .npmrc) : le
+# builder ne crée pas apps/api/node_modules. On le copie depuis la racine et on
+# l'expose aussi dans apps/api pour que `node_modules/.bin/prisma` (migrations),
+# `node_modules/.bin/ts-node` (seed) et `node dist/main.js` fonctionnent depuis
+# le dossier de l'API.
 COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/apps/api/node_modules ./apps/api/node_modules
+RUN mkdir -p /app/apps/api && ln -s /app/node_modules /app/apps/api/node_modules
 COPY --from=builder /app/apps/api/package.json ./apps/api/package.json
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY --from=builder /app/apps/api/prisma ./apps/api/prisma
